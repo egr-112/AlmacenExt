@@ -61,6 +61,8 @@ function etiquetaLinea(e) { const [t, c] = ESTADO_LINEA[e] || [e, '']; return et
 const DISPONIBILIDAD = { hay: ['✅ Hay stock', 'ok'], parcial: ['⚠️ Hay parte', 'aviso'], no: ['❌ Sin stock', 'mal'], nuevo: ['➕ Nuevo', 'nuevo'] };
 function etiquetaDisponible(d) { if (!d) return ''; const [t, c] = DISPONIBILIDAD[d]; return etiqueta(t, c); }
 const tipoIcono = t => (t === 'HERRAMIENTA' ? '🧰' : '🧴');
+const TIPOS_MOVIMIENTO = { ENTRADA: ['Entrada', 'ok'], CARGA: ['Carga vehículo', 'pedida'], CONSUMO: ['Gastado', 'aviso'], DEVOLUCION: ['Devolución', 'nuevo'],
+  AJUSTE: ['Ajuste', 'gris'], BAJA: ['Baja', 'mal'], ANULACION: ['Anulación', 'gris'] };
 
 // Dibuja una tabla. columnas: [['Título', fila => 'contenido html'], ...]
 function tabla(filas, columnas, vacio = 'No hay datos.') {
@@ -476,7 +478,7 @@ function pintarMarco() {
   const menu = [['inicio', '🏠', 'Inicio'], ['vehiculos', '🚐', u.rol === 'usuario' ? 'Mi vehículo' : 'Vehículos'],
     ['almacen', '📦', 'Almacén'], ['pedidos', '🛒', 'Pedidos']];
   if (u.rol !== 'usuario') menu.push(['oficinas', '🏢', 'Oficinas'], ['recepcion', '📬', 'Recepción']);
-  if (u.rol === 'admin') menu.push(['usuarios', '👥', 'Usuarios']);
+  if (u.rol === 'admin') menu.push(['usuarios', '👥', 'Usuarios'], ['admin', '⚙️', 'Admin']);
   $('#app').innerHTML = `
     <header class="cabecera">
       <a class="marca" href="#inicio">📦 ${esc(CONFIG.NOMBRE)}</a>
@@ -491,7 +493,7 @@ function pintarMarco() {
 
 const VISTAS = {
   inicio: vistaInicio, vehiculos: vistaVehiculos, vehiculo: vistaFichaVehiculo, almacen: vistaAlmacen,
-  pedidos: vistaPedidos, oficinas: vistaOficinas, recepcion: vistaRecepcion, usuarios: vistaUsuarios
+  pedidos: vistaPedidos, oficinas: vistaOficinas, recepcion: vistaRecepcion, usuarios: vistaUsuarios, admin: vistaAdmin
 };
 
 let navegacionActual = 0; // cuenta las veces que se cambia de pantalla
@@ -693,7 +695,7 @@ async function vistaFichaVehiculo(v, id) {
   if (!x) throw new Error('Vehículo no encontrado o no asignado a ti.');
   const mercancia = x.carga.filter(c => c.tipo !== 'HERRAMIENTA');
   const herramientas = x.carga.filter(c => c.tipo === 'HERRAMIENTA');
-  const TIPO_MOV = { CARGA: ['Carga', 'ok'], CONSUMO: ['Gastado', 'aviso'], DEVOLUCION: ['Devuelto', 'pedida'], AJUSTE: ['Recuento', 'gris'], BAJA: ['Baja', 'mal'] };
+  const TIPO_MOV = { CARGA: ['Carga', 'ok'], CONSUMO: ['Gastado', 'aviso'], DEVOLUCION: ['Devuelto', 'pedida'], AJUSTE: ['Ajuste', 'gris'], BAJA: ['Baja', 'mal'], ANULACION: ['Anulación', 'gris'] };
   v.innerHTML = `
     <p><a href="#vehiculos">← ${esGestion() ? 'Vehículos' : 'Volver'}</a></p>
     <div class="titulo-seccion">
@@ -1134,7 +1136,7 @@ async function pintarConsumos(c, mes) {
 
 async function pintarMovimientos(c, mes) {
   const d = await api('listarMovimientos', { mes });
-  const TIPO = { ENTRADA: ['Entrada', 'ok'], CARGA: ['Carga vehículo', 'pedida'], CONSUMO: ['Gastado', 'aviso'], DEVOLUCION: ['Devolución', 'nuevo'], AJUSTE: ['Recuento', 'gris'], BAJA: ['Baja', 'mal'] };
+  const TIPO = TIPOS_MOVIMIENTO;
   const lugar = t => ({ ALMACEN: '🏬 Almacén', PROVEEDOR: '🚚 Proveedor', CONSUMO: '🧴 Gastado', AJUSTE: '📋 Ajuste', BAJA: '🗑️ Baja' }[t] || '🚐 ' + esc(t));
   c.innerHTML = `
     <div class="filtros"><label>Mes <input type="month" id="mes-mov" value="${d.mes}"></label></div>
@@ -1548,6 +1550,344 @@ function mostrarClaveTemporal(usuario, clave, conCorreo) {
     <div class="clave-temporal">Usuario: <b>${esc(usuario)}</b><br>Contraseña: <b>${esc(clave)}</b></div>
     ${conCorreo ? '<p class="gris">Si tiene correo configurado, también se la hemos enviado.</p>' : ''}
     <div class="acciones"><button class="btn" onclick="cerrarModal()">Entendido</button></div>`);
+}
+
+// ---------- ⚙️ ADMINISTRACIÓN (solo administrador) ----------
+// Desde aquí se puede corregir cualquier dato. Todo queda guardado en el "Registro".
+const OPC = {
+  siNo: [{ v: 'SI', t: 'Sí' }, { v: 'NO', t: 'No' }],
+  tipo: [{ v: 'MERCANCIA', t: '🧴 Mercancía' }, { v: 'HERRAMIENTA', t: '🧰 Herramienta' }],
+  servicio: [{ v: '', t: '— General / sin asignar —' }, { v: 'DDD', t: 'DDD' }, { v: 'LEGIONELLA', t: 'Legionella' }, { v: 'AMBOS', t: 'DDD y Legionella' }],
+  unidad: UNIDADES.map(u => ({ v: u, t: u })),
+  rol: Object.keys(ROLES).map(r => ({ v: r, t: ROLES[r] })),
+  estadoVehiculo: [{ v: 'ACTIVO', t: 'Activo' }, { v: 'TALLER', t: 'En taller' }, { v: 'BAJA', t: 'De baja' }],
+  estadoHerramienta: [{ v: 'OK', t: 'OK' }, { v: 'REVISAR', t: 'Revisar' }, { v: 'DAÑADA', t: 'Dañada' }, { v: 'PERDIDA', t: 'Perdida' }],
+  estadoLinea: Object.keys(ESTADO_LINEA).map(k => ({ v: k, t: ESTADO_LINEA[k][0] })),
+  estadoOficina: [{ v: 'PEDIDO', t: 'Pedido (esperando)' }, { v: 'PARCIAL', t: 'Llegó en parte' }, { v: 'RECIBIDO', t: 'Recibido' }, { v: 'CERRADO', t: 'Cerrado (no llegará más)' }]
+};
+const conValor = (opciones, valor) => (valor && !opciones.some(o => o.v === valor) ? opciones.concat([{ v: valor, t: valor }]) : opciones);
+
+const ADMIN = {
+  articulos: {
+    titulo: '📦 Artículos', tabla: 'Articulos', borrar: '🗑️', nuevo: ['+ Nuevo artículo', () => formArticulo()],
+    columnas: [
+      ['', a => tipoIcono(a.tipo)],
+      ['Artículo', a => `<b>${esc(a.descripcion)}</b> ${esc(a.marca)}` + (a.codigo ? `<br><small class="gris">${esc(a.codigo)}</small>` : '')],
+      ['Unidad / formato', a => esc(a.unidad) + (a.formato ? `<br><small class="gris">${esc(a.formato)} de ${fmt(a.factor)} ${esc(a.unidad)}</small>` : '')],
+      ['Servicio', a => esc(SERVICIOS[a.servicio] || '')],
+      ['Almacén', a => cant(a.stock, a.unidad)],
+      ['Mín.', a => fmt(a.stockMinimo)],
+      ['Activo', a => a.activo === 'NO' ? etiqueta('No', 'gris') : 'Sí']
+    ],
+    campos: a => [
+      { nombre: 'descripcion', etiqueta: 'Descripción', valor: a.descripcion, requerido: true },
+      { nombre: 'codigo', etiqueta: 'Código / referencia', valor: a.codigo },
+      { nombre: 'tipo', etiqueta: 'Tipo', tipo: 'select', valor: a.tipo || 'MERCANCIA', opciones: OPC.tipo },
+      { nombre: 'servicio', etiqueta: 'Servicio', tipo: 'select', valor: a.servicio, opciones: OPC.servicio },
+      { nombre: 'marca', etiqueta: 'Marca', valor: a.marca },
+      { nombre: 'categoria', etiqueta: 'Categoría', valor: a.categoria },
+      { nombre: 'unidad', etiqueta: 'Unidad', tipo: 'select', valor: a.unidad || 'ud', opciones: conValor(OPC.unidad, a.unidad) },
+      { nombre: 'formato', etiqueta: 'Formato de compra (pack, caja, garrafa…)', valor: a.formato },
+      { nombre: 'factor', etiqueta: 'Contenido de cada formato', tipo: 'number', valor: a.factor, extra: 'min="0" step="any"' },
+      { nombre: 'stock', etiqueta: 'Stock en almacén', tipo: 'number', valor: a.stock, extra: 'min="0" step="any"', ayuda: 'Si lo cambias, queda registrado como "Ajuste del administrador".' },
+      { nombre: 'stockMinimo', etiqueta: 'Stock mínimo', tipo: 'number', valor: a.stockMinimo, extra: 'min="0" step="any"' },
+      { nombre: 'ubicacion', etiqueta: 'Ubicación', valor: a.ubicacion },
+      { nombre: 'activo', etiqueta: 'Activo', tipo: 'select', valor: a.activo || 'SI', opciones: OPC.siNo }
+    ],
+    confirmar: 'Solo se puede borrar si no tiene stock en ningún sitio. ¿Borrar el artículo?'
+  },
+  vehiculos: {
+    titulo: '🚙 Vehículos', tabla: 'Vehiculos', borrar: '🗑️', nuevo: ['+ Nuevo vehículo', () => formVehiculo()],
+    columnas: [
+      ['Matrícula', x => `<span class="matricula">${esc(x.matricula)}</span>`],
+      ['Vehículo', x => `${esc(x.marca)} ${esc(x.modelo)}`],
+      ['Servicio', x => esc(SERVICIOS[x.servicio] || '—')],
+      ['Conductor', x => esc(x.nombreConductor || '—')],
+      ['Km', x => fmt(x.kmActuales)],
+      ['Estado', x => esc(x.estado)]
+    ],
+    campos: x => [
+      { nombre: 'matricula', etiqueta: 'Matrícula', valor: x.matricula, requerido: true },
+      { nombre: 'marca', etiqueta: 'Marca', valor: x.marca },
+      { nombre: 'modelo', etiqueta: 'Modelo', valor: x.modelo },
+      { nombre: 'servicio', etiqueta: 'Servicio', tipo: 'select', valor: x.servicio, opciones: OPC.servicio },
+      { nombre: 'conductor', etiqueta: 'Conductor habitual', tipo: 'select', valor: x.conductor, opciones: opcionesUsuarios() },
+      { nombre: 'kmActuales', etiqueta: 'Km actuales', tipo: 'number', valor: x.kmActuales, ayuda: 'Puedes poner menos km para corregir un error.' },
+      { nombre: 'empresaRenting', etiqueta: 'Empresa de renting', valor: x.empresaRenting },
+      { nombre: 'numContrato', etiqueta: 'Nº de contrato', valor: x.numContrato },
+      { nombre: 'finContrato', etiqueta: 'Fin del contrato', tipo: 'date', valor: x.finContrato },
+      { nombre: 'kmContratados', etiqueta: 'Km contratados', tipo: 'number', valor: x.kmContratados },
+      { nombre: 'estado', etiqueta: 'Estado', tipo: 'select', valor: x.estado || 'ACTIVO', opciones: OPC.estadoVehiculo },
+      { nombre: 'notas', etiqueta: 'Notas', tipo: 'textarea', valor: x.notas }
+    ],
+    confirmar: 'Se borrará el vehículo con sus revisiones (el historial de movimientos se conserva). Solo se puede si no lleva material. ¿Borrar?'
+  },
+  usuarios: {
+    titulo: '👥 Usuarios y contraseñas', tabla: 'Usuarios', clave: 'usuario', borrar: 'Desactivar', nuevo: ['+ Nuevo usuario', () => formUsuario()],
+    columnas: [
+      ['Usuario', x => `<b>${esc(x.usuario)}</b>`],
+      ['Nombre', x => esc(x.nombre)],
+      ['Correo', x => esc(x.email)],
+      ['Rol', x => esc(ROLES[x.rol] || x.rol)],
+      ['Activo', x => x.activo === 'SI' ? etiqueta('Sí', 'ok') : etiqueta('No', 'gris')]
+    ],
+    campos: x => [
+      { nombre: 'nombre', etiqueta: 'Nombre y apellidos', valor: x.nombre, requerido: true },
+      { nombre: 'email', etiqueta: 'Correo', tipo: 'email', valor: x.email },
+      { nombre: 'rol', etiqueta: 'Rol', tipo: 'select', valor: x.rol, opciones: OPC.rol },
+      { nombre: 'activo', etiqueta: 'Activo (puede entrar)', tipo: 'select', valor: x.activo, opciones: OPC.siNo },
+      { nombre: 'nuevaClave', etiqueta: 'Nueva contraseña', tipo: 'password', extra: 'autocomplete="new-password"', ayuda: 'Déjalo vacío para no cambiarla. Mínimo 8 caracteres.' },
+      { nombre: 'obligarCambio', etiqueta: 'Que la cambie la próxima vez que entre', tipo: 'checkbox' }
+    ],
+    especiales: ['nuevaClave', 'obligarCambio'],
+    confirmar: 'El usuario no podrá entrar (se conserva su historial). ¿Desactivar?'
+  },
+  pedidos: {
+    titulo: '🛒 Pedidos de compañeros', tabla: 'Solicitudes', borrar: '🗑️', nuevo: ['+ Pedido en nombre del almacén', () => dialogoPedido()],
+    columnas: [
+      ['Fecha', l => esc(l.fecha.slice(0, 10)) + `<br><small class="gris">mes ${esc(l.mes)}${l.fueraPlazo === 'SI' ? ' · fuera de plazo' : ''}</small>`],
+      ['Quién', l => esc(l.nombre) + (l.matricula ? `<br><small class="gris">${esc(l.matricula)}</small>` : '')],
+      ['Material', l => esc(l.descripcion) + (l.articuloId ? '' : ' ' + etiqueta('Nuevo', 'nuevo'))],
+      ['Pide', l => cant(l.cantidad, l.unidad)],
+      ['Entregado', l => cant(l.entregado || 0, l.unidad)],
+      ['Estado', l => etiquetaLinea(l.estado)]
+    ],
+    campos: l => [
+      ...(l.articuloId ? [] : [{ nombre: 'descripcion', etiqueta: 'Descripción', valor: l.descripcion }, { nombre: 'unidad', etiqueta: 'Unidad', tipo: 'select', valor: l.unidad, opciones: conValor(OPC.unidad, l.unidad) }]),
+      { nombre: 'cantidad', etiqueta: 'Cantidad pedida', tipo: 'number', valor: l.cantidad, extra: 'min="0" step="any"' },
+      { nombre: 'entregado', etiqueta: 'Cantidad entregada', tipo: 'number', valor: l.entregado || 0, extra: 'min="0" step="any"', ayuda: 'Solo corrige el dato del pedido; no mueve stock.' },
+      { nombre: 'estado', etiqueta: 'Estado', tipo: 'select', valor: l.estado, opciones: OPC.estadoLinea },
+      { nombre: 'mes', etiqueta: 'Mes del pedido (AAAA-MM)', valor: l.mes },
+      { nombre: 'fueraPlazo', etiqueta: 'Fuera de plazo', tipo: 'select', valor: l.fueraPlazo || 'NO', opciones: OPC.siNo },
+      { nombre: 'vehiculoId', etiqueta: 'Vehículo', tipo: 'select', valor: l.vehiculoId, opciones: [{ v: '', t: '— Sin vehículo —' }].concat((estado.vehiculos || []).map(x => ({ v: x.id, t: x.matricula }))) },
+      { nombre: 'notas', etiqueta: 'Notas', valor: l.notas }
+    ],
+    confirmar: '¿Borrar esta línea de pedido?'
+  },
+  oficinas: {
+    titulo: '🏢 Pedidos a oficinas', tabla: 'PedidosOficina', borrar: '🗑️',
+    columnas: [
+      ['Fecha', p => esc(p.fecha)], ['Mes', p => esc(p.mes)], ['Hizo', p => esc(p.nombre)],
+      ['Estado', p => esc(p.estado)], ['Notas', p => esc(p.notas)]
+    ],
+    campos: p => [
+      { nombre: 'mes', etiqueta: 'Mes (AAAA-MM)', valor: p.mes },
+      { nombre: 'estado', etiqueta: 'Estado', tipo: 'select', valor: p.estado, opciones: OPC.estadoOficina },
+      { nombre: 'notas', etiqueta: 'Notas', valor: p.notas }
+    ],
+    confirmar: 'Se borrará el pedido y sus líneas; las peticiones de los compañeros volverán a "Pendiente". ¿Borrar?'
+  },
+  lineasOficina: {
+    titulo: '📋 Líneas a oficinas', tabla: 'LineasOficina', borrar: '🗑️',
+    columnas: [
+      ['Pedido', l => esc(l.fechaPedido) + `<br><small class="gris">${esc(l.mesPedido)}</small>`],
+      ['Artículo', l => esc(l.descripcion)],
+      ['Pedido', l => cant(l.cantidad, l.unidad)],
+      ['Recibido', l => cant(l.recibido, l.unidad)]
+    ],
+    campos: l => [
+      { nombre: 'descripcion', etiqueta: 'Descripción', valor: l.descripcion },
+      { nombre: 'unidad', etiqueta: 'Unidad', tipo: 'select', valor: l.unidad, opciones: conValor(OPC.unidad, l.unidad) },
+      { nombre: 'cantidad', etiqueta: 'Cantidad pedida', tipo: 'number', valor: l.cantidad, extra: 'min="0" step="any"' },
+      { nombre: 'recibido', etiqueta: 'Cantidad recibida', tipo: 'number', valor: l.recibido, extra: 'min="0" step="any"', ayuda: 'Solo corrige el dato; para el stock usa Recepción o Artículos.' }
+    ],
+    confirmar: '¿Borrar esta línea del pedido a oficinas?'
+  },
+  recepciones: {
+    titulo: '📬 Recepciones', tabla: 'Recepciones', nuevo: ['+ Entrada sin pedido', async () => { await cargarArticulos(); dialogoRecepcion(); }],
+    columnas: [
+      ['Fecha', r => esc(r.fecha)], ['Material', r => esc(r.descripcion)], ['Cantidad', r => fmt(r.cantidad)],
+      ['Albarán', r => esc(r.albaran)], ['Recibió', r => esc(r.nombre)], ['Notas', r => esc(r.notas)]
+    ],
+    campos: r => [
+      { nombre: 'albaran', etiqueta: 'Nº de albarán', valor: r.albaran },
+      { nombre: 'notas', etiqueta: 'Notas', tipo: 'textarea', valor: r.notas }
+    ]
+  },
+  movimientos: {
+    titulo: '🔄 Movimientos', tabla: 'Movimientos', borrar: 'Anular',
+    puedeBorrar: m => m.tipo !== 'ANULACION' && !String(m.motivo).startsWith('[ANULADO]'),
+    columnas: [
+      ['Fecha', m => esc(m.fecha)],
+      ['Tipo', m => etiqueta(...(TIPOS_MOVIMIENTO[m.tipo] || [m.tipo]))],
+      ['Artículo', m => esc(m.descripcionArticulo)],
+      ['Cantidad', m => cant(m.cantidad, m.unidadArticulo)],
+      ['De → a', m => `${esc(m.origenTxt)} → ${esc(m.destinoTxt)}`],
+      ['Quién', m => esc(m.nombre)],
+      ['Motivo', m => esc(m.motivo)]
+    ],
+    confirmar: 'Se deshará el efecto de este movimiento en el stock (queda registrado como anulación). ¿Anular?'
+  },
+  revisiones: {
+    titulo: '🔧 Revisiones', tabla: 'Revisiones', borrar: '🗑️',
+    columnas: [
+      ['Vehículo', r => esc(r.matricula)], ['Revisión', r => esc(r.tipo)], ['Cada', r => fmt(r.intervaloKm) + ' km'],
+      ['Última', r => fmt(r.ultimaKm) + ' km' + (r.ultimaFecha ? `<br><small class="gris">${esc(r.ultimaFecha)}</small>` : '')]
+    ],
+    campos: r => [
+      { nombre: 'tipo', etiqueta: 'Revisión', valor: r.tipo, requerido: true },
+      { nombre: 'intervaloKm', etiqueta: 'Cada cuántos km', tipo: 'number', valor: r.intervaloKm },
+      { nombre: 'ultimaKm', etiqueta: 'Km de la última vez', tipo: 'number', valor: r.ultimaKm },
+      { nombre: 'ultimaFecha', etiqueta: 'Fecha de la última vez', tipo: 'date', valor: r.ultimaFecha },
+      { nombre: 'notas', etiqueta: 'Notas', valor: r.notas }
+    ],
+    confirmar: '¿Borrar esta revisión?'
+  },
+  registro: {
+    titulo: '📜 Registro de cambios', tabla: 'Registro', clave: 'fecha',
+    columnas: [
+      ['Fecha', r => esc(r.fecha)], ['Quién', r => esc(r.nombre)], ['Dónde', r => esc(r.tabla)], ['Registro', r => esc(r.registro)],
+      ['Acción', r => etiqueta(r.accion, 'gris')],
+      ['Antes', r => `<small class="registro-json">${esc(r.antes)}</small>`],
+      ['Después', r => `<small class="registro-json">${esc(r.despues)}</small>`]
+    ]
+  }
+};
+const PESTANAS_ADMIN = [['stock', '🚐 Stock de vehículos'], ['articulos', '📦 Artículos'], ['dotacion', '🧾 Dotación'], ['vehiculos', '🚙 Vehículos'], ['usuarios', '👥 Usuarios'],
+  ['pedidos', '🛒 Pedidos'], ['oficinas', '🏢 Oficinas'], ['lineasOficina', '📋 Líneas oficinas'], ['recepciones', '📬 Recepciones'],
+  ['movimientos', '🔄 Movimientos'], ['revisiones', '🔧 Revisiones'], ['ajustes', '🛠️ Ajustes'], ['registro', '📜 Registro']];
+
+async function vistaAdmin(v, pestana) {
+  if (!esAdmin()) throw new Error('Solo el administrador puede ver esta sección.');
+  const p = PESTANAS_ADMIN.some(x => x[0] === pestana) ? pestana : 'stock';
+  v.innerHTML = `
+    <div class="titulo-seccion"><h2>⚙️ Administración</h2></div>
+    <p class="gris">Aquí puedes corregir cualquier dato. Todos los cambios quedan guardados en el <a href="#admin/registro">📜 Registro</a>.</p>
+    <div class="pestanas pestanas-scroll">${PESTANAS_ADMIN.map(x => `<a href="#admin/${x[0]}" class="${x[0] === p ? 'activo' : ''}">${x[1]}</a>`).join('')}</div>
+    <div id="admin-cuerpo"></div>`;
+  const c = $('#admin-cuerpo', v);
+  if (p === 'stock') return adminStock(c);
+  if (p === 'ajustes') return adminAjustesVista(c);
+  if (p === 'dotacion') return pintarDotacion(c);
+  const conf = ADMIN[p];
+  const [filas] = await Promise.all([api('adminListar', { tabla: conf.tabla }), p === 'pedidos' ? cargarVehiculos() : null]);
+  estado.admin = { conf, filas };
+  const clave = conf.clave || 'id';
+  c.innerHTML = `
+    <div class="filtros"><input type="search" id="buscar-admin" placeholder="🔍 Buscar en ${esc(conf.titulo.replace(/^\S+\s/, '').toLowerCase())}…">
+      <span class="gris">${filas.length} registro(s)${filas.length >= 500 ? ' (se muestran los 500 más recientes)' : ''}</span>
+      ${conf.nuevo ? `<button class="btn" id="admin-nuevo">${esc(conf.nuevo[0])}</button>` : ''}</div>
+    <div class="tarjeta" id="tabla-admin"></div>`;
+  const pintar = () => {
+    const q = $('#buscar-admin', c).value.toLowerCase();
+    const lista = q ? filas.filter(f => JSON.stringify(f).toLowerCase().includes(q)) : filas;
+    const acciones = [];
+    if (conf.campos) acciones.push(f => `<button class="btn sec peq" onclick="adminEditar('${esc(f[clave])}')">✏️ Editar</button>`);
+    if (conf.borrar) acciones.push(f => (!conf.puedeBorrar || conf.puedeBorrar(f)) ? `<button class="btn sec peq peligro-texto" onclick="adminBorrarFila('${esc(f[clave])}')">${esc(conf.borrar)}</button>` : '');
+    $('#tabla-admin', c).innerHTML = tabla(lista, conf.columnas.concat(acciones.length ? [['', f => `<div class="botonera">${acciones.map(a => a(f)).join('')}</div>`]] : []), 'No hay nada.');
+  };
+  $('#buscar-admin', c).oninput = pintar;
+  if (conf.nuevo) $('#admin-nuevo', c).onclick = () => conf.nuevo[1]();
+  pintar();
+}
+
+function adminEditar(id) {
+  const { conf, filas } = estado.admin;
+  const fila = filas.find(f => String(f[conf.clave || 'id']) === String(id));
+  const campos = conf.campos(fila);
+  formulario('Editar · ' + conf.titulo.replace(/^\S+\s/, ''), campos, async d => {
+    const especiales = conf.especiales || [];
+    const cambios = {};
+    Object.keys(d).forEach(k => { if (!especiales.includes(k)) cambios[k] = d[k]; });
+    await api('adminGuardar', { tabla: conf.tabla, id, cambios, nuevaClave: d.nuevaClave, obligarCambio: d.obligarCambio === true });
+    if (conf.tabla === 'Usuarios') { estado.nombres[id] = d.nombre; localStorage.setItem('nombres', JSON.stringify(estado.nombres)); }
+    toast('Guardado ✔');
+    refrescar();
+  });
+}
+
+async function adminBorrarFila(id) {
+  const { conf } = estado.admin;
+  if (!confirm(conf.confirmar || '¿Seguro?')) return;
+  try {
+    toast(await api('adminBorrar', { tabla: conf.tabla, id }) || 'Hecho ✔');
+    refrescar();
+  } catch (e) { toast(e.message, 'error'); }
+}
+
+// --- Stock de vehículos: cargar o corregir lo que lleva cada coche ---
+async function adminStock(c) {
+  const [vehiculos, articulos] = await Promise.all([cargarVehiculos(), cargarArticulos()]);
+  if (!vehiculos.length) { c.innerHTML = '<p class="vacio">No hay vehículos. Créalos en 🚐 Vehículos.</p>'; return; }
+  if (!vehiculos.some(x => x.id === estado.adminVehiculo)) estado.adminVehiculo = vehiculos[0].id;
+  const x = vehiculos.find(y => y.id === estado.adminVehiculo);
+  c.innerHTML = `
+    <div class="filtros">
+      <label>Vehículo <select id="adm-veh">${vehiculos.map(y => `<option value="${y.id}" ${y.id === x.id ? 'selected' : ''}>${esc(y.matricula)} · ${esc(nombreDe(y.conductor) || 'sin conductor')}</option>`).join('')}</select></label>
+      <button class="btn" id="adm-fijar">✏️ Cargar / corregir lo que lleva</button>
+    </div>
+    <div class="tarjeta">
+      <p class="gris">Lo que escribas aquí <b>no toca el stock del almacén</b>: sirve para cargar lo que ya llevan los coches o corregir errores.
+        Queda registrado como "Ajuste del administrador".</p>
+      ${tabla(x.carga, [
+        ['', r => tipoIcono(r.tipo)],
+        ['Artículo', r => esc(nombreArticulo(r))],
+        ['Lleva', r => `<b>${cant(r.cantidad, r.unidad)}</b>`],
+        ['Dotación', r => r.debe ? cant(r.debe, r.unidad) + (r.falta ? ` <b class="rojo">(falta ${fmt(r.falta)})</b>` : ' ✔') : '—'],
+        ['Estado', r => r.tipo === 'HERRAMIENTA' && r.cantidad > 0 ? etiqueta(r.estado || 'OK') + (r.notas ? `<br><small class="gris">${esc(r.notas)}</small>` : '') : esc(r.notas || '')],
+        ['', r => r.id ? `<div class="botonera"><button class="btn sec peq" onclick="adminEditarStock('${r.id}')">✏️ Editar</button>
+          <button class="btn sec peq peligro-texto" onclick="adminQuitarStock('${r.id}')">Quitar</button></div>` : '']
+      ], 'Este vehículo no lleva nada registrado. Pulsa "Cargar / corregir lo que lleva".')}
+    </div>`;
+  $('#adm-veh', c).onchange = e => { estado.adminVehiculo = e.target.value; adminStock(c).catch(err => toast(err.message, 'error')); };
+  $('#adm-fijar', c).onclick = () => formularioLineas({
+    titulo: '✏️ Lo que lleva ' + x.matricula,
+    ayuda: 'Escribe lo que lleva el vehículo <b>ahora mismo</b>. Puedes añadir todas las líneas que quieras. No se descuenta del almacén.',
+    articulos: articulos.filter(a => a.activo !== 'NO'),
+    inicial: x.carga.filter(r => r.cantidad > 0).map(r => ({ articuloId: r.articuloId, cantidad: String(r.cantidad) })),
+    rellenar: x.faltan.length ? { texto: '⚡ Rellenar con su dotación completa', lineas: x.carga.filter(r => r.debe || r.cantidad).map(r => ({ articuloId: r.articuloId, cantidad: String(Math.max(r.debe, r.cantidad)) })) } : null,
+    permitirCero: true, boton: 'Guardar',
+    extra: [{ nombre: 'quitarResto', etiqueta: 'Quitar del vehículo todo lo que NO esté en esta lista', tipo: 'checkbox' }],
+    info: (a, n) => {
+      const r = x.carga.find(y => y.articuloId === a.id);
+      const antes = r ? r.cantidad : 0;
+      return `Ahora lleva: ${cant(antes, a.unidad)}` + (n !== antes ? ` → <b>${n > antes ? '+' : ''}${fmt(red(n - antes))}</b>` : '');
+    },
+    alGuardar: async (lineas, ex) => {
+      const r = await api('adminFijarStockVehiculo', { vehiculoId: x.id, lineas, quitarResto: ex.quitarResto });
+      toast(r.cambios ? `Guardado ✔ (${r.cambios} cambio(s))` : 'No había nada que cambiar');
+      refrescar();
+    }
+  });
+}
+
+function adminEditarStock(id) {
+  const x = estado.vehiculos.find(y => y.id === estado.adminVehiculo);
+  const r = x.carga.find(y => y.id === id);
+  formulario(`${x.matricula} · ${nombreArticulo(r)}`, [
+    { nombre: 'cantidad', etiqueta: `Cantidad que lleva (${r.unidad})`, tipo: 'number', valor: r.cantidad, extra: 'min="0" step="any" inputmode="decimal"' },
+    ...(r.tipo === 'HERRAMIENTA' ? [{ nombre: 'estado', etiqueta: 'Estado', tipo: 'select', valor: r.estado || 'OK', opciones: OPC.estadoHerramienta }] : []),
+    { nombre: 'notas', etiqueta: 'Notas', valor: r.notas }
+  ], async d => {
+    await api('adminGuardar', { tabla: 'StockVehiculo', id, cambios: d });
+    toast('Guardado ✔');
+    refrescar();
+  });
+}
+
+async function adminQuitarStock(id) {
+  if (!confirm('¿Quitar este artículo del vehículo? (no vuelve al almacén; si lo devuelve, usa "Devuelvo")')) return;
+  try { await api('adminBorrar', { tabla: 'StockVehiculo', id }); toast('Quitado'); refrescar(); }
+  catch (e) { toast(e.message, 'error'); }
+}
+
+// --- Ajustes (días de cierre, avisos...) ---
+async function adminAjustesVista(c) {
+  const ajustes = await api('adminAjustes');
+  c.innerHTML = `
+    <form class="tarjeta" id="form-ajustes" novalidate>
+      <p class="gris">Estos valores se aplican al momento, sin tocar el código.</p>
+      ${ajustes.map(a => campoHTML({ nombre: a.clave, etiqueta: a.etiqueta, tipo: 'number', valor: a.valor,
+        extra: `min="${a.min}" max="${a.max}"`, ayuda: `Por defecto: ${a.defecto}` })).join('')}
+      <div class="acciones"><button class="btn">Guardar ajustes</button></div>
+    </form>`;
+  $('#form-ajustes', c).onsubmit = async e => {
+    e.preventDefault();
+    const valores = {};
+    ajustes.forEach(a => { valores[a.clave] = e.target.elements[a.clave].value; });
+    try { await api('adminGuardarAjustes', { valores }); toast('Ajustes guardados ✔'); refrescar(); }
+    catch (err) { toast(err.message, 'error'); }
+  };
 }
 
 // ---------- ARRANQUE ----------
