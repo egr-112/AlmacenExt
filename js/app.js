@@ -717,107 +717,115 @@ function barra(porcentaje, texto) {
   return `<div class="barra"><div class="relleno ${clase}" style="width:${Math.min(100, porcentaje)}%"></div></div><small>${esc(texto)}</small>`;
 }
 
+// Desplegables que recuerdan si los dejaste abiertos (mientras dure la sesión)
+function desplegable(clave, titulo, resumen, contenido) {
+  let abierto = false;
+  try { abierto = sessionStorage.getItem('abierto:' + clave) === '1'; } catch (e) { /* nada */ }
+  return `<details class="tarjeta desplegable" data-clave="${esc(clave)}" ${abierto ? 'open' : ''}
+      ontoggle="try{sessionStorage.setItem('abierto:'+this.dataset.clave, this.open?'1':'0')}catch(e){}">
+    <summary><span class="desp-titulo">${titulo}</span><span class="desp-resumen">${resumen}</span></summary>
+    <div class="desp-cuerpo">${contenido}</div>
+  </details>`;
+}
+
+// Lista compacta (una línea por elemento): más cómoda que una tabla en el móvil
+function lista(filas, pintar, vacio = 'No hay nada.') {
+  if (!filas.length) return `<p class="vacio">${esc(vacio)}</p>`;
+  return `<ul class="lista-compacta">${filas.map(f => {
+    const r = pintar(f);
+    return `<li><div class="lc-izq">${r.titulo}${r.sub ? `<small>${r.sub}</small>` : ''}</div>
+      <div class="lc-der">${r.derecha || ''}</div>${r.acciones ? `<div class="lc-acciones">${r.acciones}</div>` : ''}</li>`;
+  }).join('')}</ul>`;
+}
+
 async function vistaFichaVehiculo(v, id) {
-  const [lista, hist] = await Promise.all([cargarVehiculos(), api('historialVehiculo', { vehiculoId: id, mes: mesActual() })]);
-  const x = lista.find(y => y.id === id);
+  const [lista_, hist] = await Promise.all([cargarVehiculos(), api('historialVehiculo', { vehiculoId: id, mes: mesActual() })]);
+  const x = lista_.find(y => y.id === id);
   if (!x) throw new Error('Vehículo no encontrado o no asignado a ti.');
   const mercancia = x.carga.filter(c => c.tipo !== 'HERRAMIENTA');
   const herramientas = x.carga.filter(c => c.tipo === 'HERRAMIENTA');
+  const faltanMerc = mercancia.filter(c => c.falta > 0).length;
+  const faltanHerr = herramientas.filter(c => c.falta > 0).length;
   const TIPO_MOV = { CARGA: ['Carga', 'ok'], CONSUMO: ['Gastado', 'aviso'], DEVOLUCION: ['Devuelto', 'pedida'], AJUSTE: ['Ajuste', 'gris'], BAJA: ['Baja', 'mal'], ANULACION: ['Anulación', 'gris'] };
+  const peor = x.revisiones.some(r => r.estado === 'vencida') ? 'vencida' : x.revisiones.some(r => r.estado === 'proxima') ? 'proxima' : 'ok';
+  const resumenAviso = (n, txtOk) => n ? `<span class="etiqueta aviso">Faltan ${n}</span>` : `<span class="etiqueta ok">${txtOk}</span>`;
+
   v.innerHTML = `
-    <p><a href="#vehiculos">← ${esGestion() ? 'Vehículos' : 'Volver'}</a></p>
-    <div class="titulo-seccion">
-      <h2><span class="matricula">${esc(x.matricula)}</span> ${esc(x.marca)} ${esc(x.modelo)}</h2>
-      <div>
-        <button class="btn" onclick="dialogoKm('${x.id}')">Apuntar km</button>
-        ${esAdmin() ? `<button class="btn sec" onclick="formVehiculo('${x.id}')">Editar</button>` : ''}
+    <p class="volver"><a href="#vehiculos">← ${esGestion() ? 'Vehículos' : 'Volver'}</a></p>
+
+    <div class="tarjeta cabecera-vehiculo">
+      ${fotoHTML(x, 'ficha')}
+      ${esAdmin() ? `<button class="btn sec peq boton-foto" onclick="elegirFoto('${x.id}')">📷 ${x.fotoId ? 'Cambiar' : 'Añadir foto'}</button>` : ''}
+      <div class="cv-datos">
+        <div class="fila-entre"><span class="matricula">${esc(x.matricula)}</span>${x.servicio ? etiqueta(nombresLineas(x.servicio), 'nuevo') : ''}</div>
+        <div class="cv-modelo">${esc(x.marca)} ${esc(x.modelo)}</div>
+        <div class="cv-km"><b>${fmt(x.kmActuales)} km</b> <small class="gris">apuntados ${esc(x.fechaKm.slice(0, 10))}</small></div>
       </div>
     </div>
-    <div class="tarjeta foto-ficha">
-      ${fotoHTML(x, 'grande')}
-      ${esAdmin() ? `<button class="btn sec peq boton-foto" onclick="elegirFoto('${x.id}')">📷 ${x.fotoId ? 'Cambiar foto' : 'Añadir foto'}</button>` : ''}
+
+    <div class="acciones-rejilla">
+      <button class="btn" onclick="dialogoKm('${x.id}')">🚐 Apuntar km</button>
+      <button class="btn" onclick="dialogoOperacion('CARGA','${x.id}'${x.faltan.length ? ',true' : ''})">📥 Me llevo</button>
+      <button class="btn" onclick="dialogoOperacion('CONSUMO','${x.id}')">🧴 He gastado</button>
+      <button class="btn sec" onclick="dialogoOperacion('DEVOLUCION','${x.id}')">↩️ Devuelvo</button>
+      <button class="btn sec" onclick="dialogoRecuento('${x.id}')">📋 Recuento</button>
+      ${esAdmin() ? `<button class="btn sec" onclick="formVehiculo('${x.id}')">✏️ Editar</button>` : esGestion() ? `<button class="btn sec" onclick="dialogoOperacion('BAJA','${x.id}')">🗑️ Baja herram.</button>` : ''}
+    </div>
+    ${x.faltan.length ? `<div class="aviso-falta">⚠️ Falta para la dotación: ${x.faltan.map(f => `${cant(f.falta, f.unidad)} ${esc(f.descripcion)}`).join(', ')}</div>` : ''}
+
+    <div class="tarjeta">
+      <h3>📋 Datos</h3>
+      <dl class="datos">
+        <dt>Conductor</dt><dd>${esc(nombreDe(x.conductor)) || '—'}</dd>
+        <dt>Líneas</dt><dd>${esc(nombresLineas(x.servicio) || '—')}</dd>
+        <dt>Estado</dt><dd>${esc(x.estado)}</dd>
+        <dt>Renting</dt><dd>${esc(x.empresaRenting) || '—'}${x.numContrato ? ` <small class="gris">nº ${esc(x.numContrato)}</small>` : ''}</dd>
+        ${x.finContrato ? `<dt>Fin contrato</dt><dd>${esc(x.finContrato)}${x.diasFinContrato !== null ? ` <small class="gris">(${x.diasFinContrato} días)</small>` : ''}</dd>` : ''}
+        ${x.notas ? `<dt>Notas</dt><dd>${esc(x.notas)}</dd>` : ''}
+      </dl>
+      ${x.usoContrato !== null ? barra(x.usoContrato, `Km del renting: ${x.usoContrato}% de ${fmt(x.kmContratados)} · quedan ${fmt(num(x.kmContratados) - num(x.kmActuales))} km`) : ''}
     </div>
 
     <div class="tarjeta">
-      <div class="titulo-seccion"><h3>📦 Lo que lleva el vehículo</h3>
-        <div>${x.servicio ? etiqueta('Dotación: ' + nombresLineas(x.servicio), 'nuevo') : '<small class="gris">Sin línea de servicio asignada</small>'}</div></div>
-      ${x.faltan.length ? `<div class="aviso-falta">⚠️ Falta para completar la dotación: ${x.faltan.map(f => `${cant(f.falta, f.unidad)} ${esc(f.descripcion)}`).join(', ')}</div>` : ''}
-      <div class="botones-rapidos">
-        <button class="btn" onclick="dialogoOperacion('CARGA','${x.id}')">📥 Me llevo del almacén</button>
-        ${x.faltan.length ? `<button class="btn" onclick="dialogoOperacion('CARGA','${x.id}',true)">⚡ Cargar lo que falta</button>` : ''}
-        <button class="btn" onclick="dialogoOperacion('CONSUMO','${x.id}')">🧴 He gastado</button>
-        <button class="btn sec" onclick="dialogoOperacion('DEVOLUCION','${x.id}')">↩️ Devuelvo</button>
-        <button class="btn sec" onclick="dialogoRecuento('${x.id}')">📋 Recuento</button>
-        ${esGestion() ? `<button class="btn sec" onclick="dialogoOperacion('BAJA','${x.id}')">🗑️ Baja de herramienta</button>` : ''}
-      </div>
-      <h4>🧴 Mercancía</h4>
-      ${tabla(mercancia, [
-        ['Producto', c => esc(nombreArticulo(c))],
-        ['Lleva', c => `<b>${cant(c.cantidad, c.unidad)}</b>`],
-        ['Debe llevar', c => c.debe ? cant(c.debe, c.unidad) : '<span class="gris">—</span>'],
-        ['Falta', c => c.falta ? `<b class="rojo">${cant(c.falta, c.unidad)}</b>` : '✔']
-      ], 'No lleva mercancía.')}
-      <h4>🧰 Herramientas</h4>
-      ${tabla(herramientas, [
-        ['Herramienta', c => esc(c.descripcion)],
-        ['Marca', c => esc(c.marca)],
-        ['Lleva', c => cant(c.cantidad, c.unidad) + (c.falta ? ` <b class="rojo">(falta ${fmt(c.falta)})</b>` : '')],
-        ['Estado', c => c.cantidad > 0 ? etiqueta(c.estado || 'OK') + (c.notas ? `<br><small class="gris">${esc(c.notas)}</small>` : '') : ''],
-        ['', c => c.id && c.cantidad > 0 ? `<button class="btn sec peq" onclick="dialogoHerramienta('${x.id}','${c.id}')">Cambiar estado</button>` : '']
-      ], 'No lleva herramientas.')}
+      <div class="titulo-seccion"><h3>🔧 Revisiones</h3>
+        ${esAdmin() ? `<button class="btn sec peq" onclick="formRevision('${x.id}')">+ Añadir</button>` : etiquetaRevision(peor)}</div>
+      ${lista(x.revisiones, r => ({
+        titulo: `<b>${esc(r.tipo)}</b>`,
+        sub: `cada ${fmt(r.intervaloKm)} km · próxima a los ${fmt(r.proximaKm)} km`,
+        derecha: (r.faltanKm > 0 ? `faltan ${fmt(r.faltanKm)} km` : `<b class="rojo">pasada ${fmt(-r.faltanKm)} km</b>`) + '<br>' + etiquetaRevision(r.estado),
+        acciones: (esGestion() ? `<button class="btn peq" onclick="revisionHecha('${r.id}')">✔ Hecha</button>` : '') +
+          (esAdmin() ? `<button class="btn sec peq" onclick="formRevision('${x.id}','${r.id}')">Editar</button>` : '')
+      }), 'No hay revisiones configuradas.')}
     </div>
 
-    <div class="rejilla">
-      <div class="tarjeta"><h3>Datos</h3>
-        <dl class="datos">
-          <dt>Km actuales</dt><dd><b>${fmt(x.kmActuales)} km</b> <small class="gris">(${esc(x.fechaKm)})</small></dd>
-          <dt>Conductor</dt><dd>${esc(nombreDe(x.conductor)) || '—'}</dd>
-          <dt>Líneas</dt><dd>${esc(nombresLineas(x.servicio) || '—')}</dd>
-          <dt>Estado</dt><dd>${esc(x.estado)}</dd>
-          ${x.notas ? `<dt>Notas</dt><dd>${esc(x.notas)}</dd>` : ''}
-        </dl></div>
-      <div class="tarjeta"><h3>Contrato de renting</h3>
-        <dl class="datos">
-          <dt>Empresa</dt><dd>${esc(x.empresaRenting) || '—'}</dd>
-          <dt>Nº contrato</dt><dd>${esc(x.numContrato) || '—'}</dd>
-          <dt>Fin</dt><dd>${esc(x.finContrato) || '—'}${x.diasFinContrato !== null ? ` <small class="gris">(${x.diasFinContrato} días)</small>` : ''}</dd>
-          <dt>Km contratados</dt><dd>${x.kmContratados ? fmt(x.kmContratados) : '—'}</dd>
-        </dl>
-        ${x.usoContrato !== null ? barra(x.usoContrato, `Usado el ${x.usoContrato}% · quedan ${fmt(num(x.kmContratados) - num(x.kmActuales))} km`) : ''}
-      </div>
-    </div>
+    ${desplegable('merc', `🧴 Mercancía <small class="gris">(${mercancia.filter(c => c.cantidad > 0).length})</small>`, resumenAviso(faltanMerc, 'Completa'),
+      lista(mercancia, c => ({
+        titulo: esc(nombreArticulo(c)),
+        sub: c.debe ? `debe llevar ${cant(c.debe, c.unidad)}` : '',
+        derecha: `<b>${cant(c.cantidad, c.unidad)}</b>` + (c.falta ? `<br><small class="rojo">falta ${fmt(c.falta)}</small>` : '')
+      }), 'No lleva mercancía.'))}
 
-    <div class="tarjeta">
-      <div class="titulo-seccion"><h3>🔧 Revisiones del renting</h3>
-        ${esAdmin() ? `<button class="btn peq" onclick="formRevision('${x.id}')">+ Añadir revisión</button>` : ''}</div>
-      ${tabla(x.revisiones, [
-        ['Revisión', r => esc(r.tipo)],
-        ['Cada', r => fmt(r.intervaloKm) + ' km'],
-        ['Última', r => fmt(r.ultimaKm) + ' km' + (r.ultimaFecha ? `<br><small class="gris">${esc(r.ultimaFecha)}</small>` : '')],
-        ['Próxima', r => fmt(r.proximaKm) + ' km'],
-        ['Faltan', r => r.faltanKm > 0 ? fmt(r.faltanKm) + ' km' : `<b class="rojo">pasada ${fmt(-r.faltanKm)} km</b>`],
-        ['Estado', r => etiquetaRevision(r.estado)],
-        ['', r => (esGestion() ? `<button class="btn peq" onclick="revisionHecha('${r.id}')">✔ Hecha</button> ` : '') +
-          (esAdmin() ? `<button class="btn sec peq" onclick="formRevision('${x.id}','${r.id}')">Editar</button>` : '')]
-      ], 'No hay revisiones configuradas.' + (esAdmin() ? ' Añade las que marca tu renting (aceite, filtros, neumáticos…).' : ''))}
-    </div>
+    ${desplegable('herr', `🧰 Herramientas <small class="gris">(${herramientas.filter(c => c.cantidad > 0).length})</small>`,
+      x.herramientasMal ? `<span class="etiqueta mal">${x.herramientasMal} para revisar</span>` : resumenAviso(faltanHerr, 'OK'),
+      lista(herramientas, c => ({
+        titulo: esc(c.descripcion) + (c.marca ? ` <span class="gris">${esc(c.marca)}</span>` : ''),
+        sub: c.notas ? esc(c.notas) : (c.falta ? `<span class="rojo">falta ${fmt(c.falta)}</span>` : ''),
+        derecha: `${cant(c.cantidad, c.unidad)}${c.cantidad > 0 ? '<br>' + etiqueta(c.estado || 'OK') : ''}`,
+        acciones: c.id && c.cantidad > 0 ? `<button class="btn sec peq" onclick="dialogoHerramienta('${x.id}','${c.id}')">Cambiar estado</button>` : ''
+      }), 'No lleva herramientas.'))}
 
-    <div class="tarjeta"><h3>🔄 Movimientos de este mes</h3>
-      ${tabla(hist.movimientos, [
-        ['Fecha', m => esc(m.fecha)],
-        ['Tipo', m => etiqueta(...(TIPO_MOV[m.tipo] || [m.tipo]))],
-        ['Artículo', m => esc(m.descripcion)],
-        ['Cantidad', m => cant(m.cantidad, m.unidad)],
-        ['Quién', m => esc(nombreDe(m.usuario))],
-        ['Motivo', m => esc(m.motivo)]
-      ], 'Sin movimientos este mes.')}</div>
+    ${desplegable('movs', `🔄 Movimientos del mes <small class="gris">(${hist.movimientos.length})</small>`, '',
+      lista(hist.movimientos, m => ({
+        titulo: `${etiqueta(...(TIPO_MOV[m.tipo] || [m.tipo]))} ${esc(m.descripcion)}`,
+        sub: `${esc(m.fecha)} · ${esc(nombreDe(m.usuario))}${m.motivo ? ' · ' + esc(m.motivo) : ''}`,
+        derecha: `<b>${cant(m.cantidad, m.unidad)}</b>`
+      }), 'Sin movimientos este mes.'))}
 
-    <div class="rejilla">
-      <div class="tarjeta"><h3>📈 Historial de km</h3>
-        ${tabla(hist.km, [['Fecha', h => esc(h.fecha)], ['Km', h => fmt(h.km)], ['Quién', h => esc(nombreDe(h.usuario))]], 'Sin registros.')}</div>
-      <div class="tarjeta"><h3>🗂️ Revisiones hechas</h3>
-        ${tabla(hist.revisiones, [['Fecha', h => esc(h.fecha.slice(0, 10))], ['Revisión', h => esc(h.tipo)], ['Km', h => fmt(h.km)], ['Notas', h => esc(h.notas)]], 'Sin registros.')}</div>
-    </div>`;
+    ${desplegable('kms', `📈 Historial de km <small class="gris">(${hist.km.length})</small>`, '',
+      lista(hist.km, h => ({ titulo: `<b>${fmt(h.km)} km</b>`, sub: esc(nombreDe(h.usuario)), derecha: `<small>${esc(h.fecha)}</small>` }), 'Sin registros.'))}
+
+    ${desplegable('revh', `🗂️ Revisiones hechas <small class="gris">(${hist.revisiones.length})</small>`, '',
+      lista(hist.revisiones, h => ({ titulo: esc(h.tipo), sub: h.notas ? esc(h.notas) : '', derecha: `${fmt(h.km)} km<br><small>${esc(h.fecha.slice(0, 10))}</small>` }), 'Sin registros.'))}`;
   cargarFotos(v);
 }
 
