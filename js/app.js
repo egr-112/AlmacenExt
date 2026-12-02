@@ -14,8 +14,23 @@ const red = n => Math.round(n * 1000) / 1000;
 const fmt = v => num(v).toLocaleString('es-ES', { maximumFractionDigits: 3 });
 const ROLES = { admin: 'Administrador', almacen: 'Almacén', usuario: 'Conductor' };
 const UNIDADES = ['ud', 'caja', 'pack', 'L', 'kg'];
-const SERVICIOS = { DDD: 'DDD', LEGIONELLA: 'Legionella', AMBOS: 'DDD y Legionella' };
-const estado = { vehiculos: null, articulos: null, nombres: {} }; // últimos datos cargados
+const estado = { vehiculos: null, articulos: null, nombres: {}, lineas: [] }; // últimos datos cargados
+
+// ---------- Líneas de servicio (DDD, Legionella, Calidad alimentaria...) ----------
+// Se crean en ⚙️ Admin → Líneas de servicio. Un vehículo o artículo puede tener varias: "DDD,LEGIONELLA".
+const partirLineas = v => (!v ? [] : v === 'AMBOS' ? ['DDD', 'LEGIONELLA'] : String(v).split(',').map(x => x.trim()).filter(Boolean));
+const nombreLinea = id => (estado.lineas.find(l => l.id === id) || {}).nombre || id;
+const nombresLineas = v => partirLineas(v).map(nombreLinea).join(' + ');
+const lineasActivas = () => estado.lineas.filter(l => l.activo !== 'NO');
+// Opciones para las casillas: las activas + las que ya tenga marcadas el registro (aunque estén desactivadas)
+const opcionesLineas = valor => estado.lineas.filter(l => l.activo !== 'NO' || partirLineas(valor).includes(l.id)).map(l => ({ v: l.id, t: l.nombre }));
+async function cargarLineas(fresco) {
+  try {
+    estado.lineas = await api('listarLineas', {}, { silencioso: true, fresco });
+    localStorage.setItem('lineas', JSON.stringify(estado.lineas));
+  } catch (e) { /* nos quedamos con las guardadas */ }
+  return estado.lineas;
+}
 
 // Evita que un texto escrito por alguien "rompa" la página (seguridad básica)
 function esc(t) {
@@ -92,6 +107,13 @@ function campoHTML(c) {
   if (c.tipo === 'checkbox') {
     return `<label class="check" data-campo="${c.nombre}"><input type="checkbox" name="${c.nombre}" ${v ? 'checked' : ''}> ${esc(c.etiqueta)}</label>`;
   }
+  if (c.tipo === 'checks') { // varias casillas (por ejemplo, líneas de servicio)
+    const marcados = partirLineas(v);
+    return `<fieldset class="checks" data-campo="${c.nombre}"><legend>${esc(c.etiqueta)}</legend>
+      ${(c.opciones || []).length ? c.opciones.map(o => `<label class="check"><input type="checkbox" data-grupo="${c.nombre}" value="${esc(o.v)}" ${marcados.includes(o.v) ? 'checked' : ''}> ${esc(o.t)}</label>`).join('')
+        : '<small class="gris">No hay líneas creadas. Créalas en ⚙️ Admin → Líneas de servicio.</small>'}
+      ${c.ayuda ? `<small>${esc(c.ayuda)}</small>` : ''}</fieldset>`;
+  }
   let control;
   if (c.tipo === 'select') {
     control = `<select name="${c.nombre}" ${req}>${(c.opciones || []).map(o =>
@@ -107,6 +129,10 @@ function campoHTML(c) {
 function leerCampos(f, campos) {
   const datos = {};
   campos.forEach(c => {
+    if (c.tipo === 'checks') {
+      datos[c.nombre] = [...f.querySelectorAll(`input[data-grupo="${c.nombre}"]:checked`)].map(i => i.value).join(',');
+      return;
+    }
     const el = f.elements[c.nombre];
     if (el) datos[c.nombre] = c.tipo === 'checkbox' ? el.checked : el.value.trim();
   });
@@ -126,7 +152,7 @@ function formulario(titulo, campos, alGuardar, textoBoton = 'Guardar') {
     e.preventDefault();
     for (const c of campos) { // obligatorios, solo de los campos visibles
       const el = f.elements[c.nombre];
-      if (c.requerido && el && !el.closest('label').classList.contains('oculto') && !el.value.trim()) {
+      if (c.requerido && el && el.closest('label') && !el.closest('label').classList.contains('oculto') && !el.value.trim()) {
         el.focus(); return toast(`Rellena "${c.etiqueta}"`, 'error');
       }
     }
@@ -428,6 +454,7 @@ async function arrancar() {
   if (!Sesion.token) return mostrarLogin();
   const guardado = Sesion.usuario();
   try { estado.nombres = JSON.parse(localStorage.getItem('nombres') || '{}'); } catch (e) { estado.nombres = {}; }
+  try { estado.lineas = JSON.parse(localStorage.getItem('lineas') || '[]'); } catch (e) { estado.lineas = []; }
 
   // Arranque rápido: si ya conocemos al usuario, pintamos la web YA
   // y las comprobaciones (sesión, nombres, avisos) se hacen a la vez en segundo plano.
@@ -436,12 +463,13 @@ async function arrancar() {
 
   let r;
   try {
-    r = await apiLote([{ accion: 'yo' }, { accion: 'listarNombresUsuarios' }, { accion: 'listarAvisos' }], { silencioso: rapido });
+    r = await apiLote([{ accion: 'yo' }, { accion: 'listarNombresUsuarios' }, { accion: 'listarAvisos' }, { accion: 'listarLineas' }], { silencioso: rapido });
   } catch (err) {
     if (!rapido) { toast(err.message, 'error'); mostrarLogin(); }
     return;
   }
-  const [yo, nombres, avisos] = r;
+  const [yo, nombres, avisos, lineas] = r;
+  if (lineas && lineas.ok) { estado.lineas = lineas.datos; localStorage.setItem('lineas', JSON.stringify(estado.lineas)); }
   if (!yo.ok) {
     Sesion.borrar(); mostrarLogin();
     if (yo.error === 'SESION_CADUCADA') toast('Tu sesión ha caducado. Vuelve a entrar.', 'error');
@@ -601,7 +629,7 @@ async function vistaInicio(v) {
       <a class="tarjeta mi-vehiculo" href="#vehiculo/${x.id}">
         ${fotoHTML(x)}
         <div>
-          <div class="fila-entre"><span class="matricula">${esc(x.matricula)}</span>${x.servicio ? etiqueta(SERVICIOS[x.servicio] || x.servicio, 'nuevo') : ''}</div>
+          <div class="fila-entre"><span class="matricula">${esc(x.matricula)}</span>${x.servicio ? etiqueta(nombresLineas(x.servicio), 'nuevo') : ''}</div>
           <div>${esc(x.marca)} ${esc(x.modelo)} · <b>${fmt(x.kmActuales)} km</b></div>
           ${x.faltan.length
             ? `<div class="aviso-falta">⚠️ Te falta: ${x.faltan.map(f => `${cant(f.falta, f.unidad)} ${esc(f.descripcion)}`).join(', ')}</div>`
@@ -673,7 +701,7 @@ async function vistaVehiculos(v) {
         <a class="tarjeta vehiculo ${x.estado === 'BAJA' ? 'apagado' : ''}" href="#vehiculo/${x.id}">
           ${fotoHTML(x)}
           <div class="fila-entre"><span class="matricula">${esc(x.matricula)}</span>${etiquetaRevision(peor(x))}</div>
-          <div>${esc(x.marca)} ${esc(x.modelo)} ${x.servicio ? '· ' + esc(SERVICIOS[x.servicio] || x.servicio) : ''}</div>
+          <div>${esc(x.marca)} ${esc(x.modelo)} ${x.servicio ? '· ' + esc(nombresLineas(x.servicio)) : ''}</div>
           <div class="gris">${x.conductor ? '👤 ' + esc(nombreDe(x.conductor)) : 'Sin conductor asignado'}${x.estado !== 'ACTIVO' ? ' · ' + esc(x.estado) : ''}</div>
           <div class="km">${fmt(x.kmActuales)} km</div>
           ${x.faltan.length ? `<div class="aviso-falta">⚠️ Faltan ${x.faltan.length} artículo(s) de la dotación</div>` : ''}
@@ -712,7 +740,7 @@ async function vistaFichaVehiculo(v, id) {
 
     <div class="tarjeta">
       <div class="titulo-seccion"><h3>📦 Lo que lleva el vehículo</h3>
-        <div>${x.servicio ? etiqueta('Dotación: ' + (SERVICIOS[x.servicio] || x.servicio), 'nuevo') : '<small class="gris">Sin servicio asignado (DDD/Legionella)</small>'}</div></div>
+        <div>${x.servicio ? etiqueta('Dotación: ' + nombresLineas(x.servicio), 'nuevo') : '<small class="gris">Sin línea de servicio asignada</small>'}</div></div>
       ${x.faltan.length ? `<div class="aviso-falta">⚠️ Falta para completar la dotación: ${x.faltan.map(f => `${cant(f.falta, f.unidad)} ${esc(f.descripcion)}`).join(', ')}</div>` : ''}
       <div class="botones-rapidos">
         <button class="btn" onclick="dialogoOperacion('CARGA','${x.id}')">📥 Me llevo del almacén</button>
@@ -744,7 +772,7 @@ async function vistaFichaVehiculo(v, id) {
         <dl class="datos">
           <dt>Km actuales</dt><dd><b>${fmt(x.kmActuales)} km</b> <small class="gris">(${esc(x.fechaKm)})</small></dd>
           <dt>Conductor</dt><dd>${esc(nombreDe(x.conductor)) || '—'}</dd>
-          <dt>Servicio</dt><dd>${esc(SERVICIOS[x.servicio] || '—')}</dd>
+          <dt>Líneas</dt><dd>${esc(nombresLineas(x.servicio) || '—')}</dd>
           <dt>Estado</dt><dd>${esc(x.estado)}</dd>
           ${x.notas ? `<dt>Notas</dt><dd>${esc(x.notas)}</dd>` : ''}
         </dl></div>
@@ -917,8 +945,7 @@ function formVehiculo(id) {
     { nombre: 'matricula', etiqueta: 'Matrícula', valor: x.matricula, requerido: true },
     { nombre: 'marca', etiqueta: 'Marca', valor: x.marca },
     { nombre: 'modelo', etiqueta: 'Modelo', valor: x.modelo },
-    { nombre: 'servicio', etiqueta: 'Servicio (para la dotación)', tipo: 'select', valor: x.servicio || '',
-      opciones: [{ v: '', t: '— Sin asignar —' }, { v: 'DDD', t: 'DDD' }, { v: 'LEGIONELLA', t: 'Legionella' }, { v: 'AMBOS', t: 'DDD y Legionella' }] },
+    { nombre: 'servicio', etiqueta: 'Líneas de servicio que hace (para la dotación)', tipo: 'checks', valor: x.servicio || '', opciones: opcionesLineas(x.servicio) },
     { nombre: 'conductor', etiqueta: 'Conductor habitual', tipo: 'select', valor: x.conductor, opciones: opcionesUsuarios(),
       ayuda: 'Solo él verá este vehículo y recibirá sus avisos.' },
     ...(id ? [] : [{ nombre: 'kmActuales', etiqueta: 'Km actuales', tipo: 'number', extra: 'min="0"' }]),
@@ -1011,7 +1038,7 @@ async function pintarStock(c) {
     <div class="filtros">
       <input type="search" id="buscar-art" placeholder="🔍 Buscar por nombre, marca, código o ubicación">
       <select id="tipo-art"><option value="">Mercancía y herramientas</option><option value="MERCANCIA">🧴 Solo mercancía</option><option value="HERRAMIENTA">🧰 Solo herramientas</option></select>
-      <select id="serv-art"><option value="">Todos los servicios</option><option value="DDD">DDD</option><option value="LEGIONELLA">Legionella</option></select>
+      <select id="serv-art"><option value="">Todas las líneas</option>${lineasActivas().map(l => `<option value="${esc(l.id)}">${esc(l.nombre)}</option>`).join('')}</select>
       <label class="check"><input type="checkbox" id="bajo-art"> Solo stock bajo</label>
       ${gestion ? '<label class="check"><input type="checkbox" id="inact-art"> Ver inactivos</label>' : ''}
     </div>
@@ -1022,7 +1049,7 @@ async function pintarStock(c) {
     const bajo = $('#bajo-art', c).checked, inactivos = $('#inact-art', c)?.checked;
     const lista = articulos.filter(a =>
       (inactivos || a.activo !== 'NO') && (!tipo || a.tipo === tipo) &&
-      (!serv || a.servicio === serv || a.servicio === 'AMBOS') &&
+      (!serv || partirLineas(a.servicio).includes(serv)) &&
       (!bajo || (num(a.stockMinimo) > 0 && num(a.stock) <= num(a.stockMinimo))) &&
       (!q || [a.descripcion, a.marca, a.codigo, a.ubicacion, a.categoria].join(' ').toLowerCase().includes(q))
     ).sort((a, b) => a.descripcion.localeCompare(b.descripcion));
@@ -1031,7 +1058,7 @@ async function pintarStock(c) {
       ['Artículo', a => `<b>${esc(a.descripcion)}</b>${a.marca ? ` <span class="gris">${esc(a.marca)}</span>` : ''}` +
         (a.formato && num(a.factor) > 1 ? `<br><small class="gris">${esc(a.formato)} de ${cant(a.factor, a.unidad)}</small>` : '') +
         (a.activo === 'NO' ? ' ' + etiqueta('Inactivo', 'gris') : '')],
-      ['Servicio', a => esc(SERVICIOS[a.servicio] || '')],
+      ['Línea', a => esc(nombresLineas(a.servicio))],
       ['Almacén', a => `<b class="${num(a.stockMinimo) > 0 && num(a.stock) <= num(a.stockMinimo) ? 'rojo' : ''}">${cant(a.stock, a.unidad)}</b>`],
       ['En vehículos', a => a.enVehiculos ? `<a href="#" onclick="dondeEsta('${a.id}'); return false;">${cant(a.enVehiculos, a.unidad)}</a>` : '<span class="gris">0</span>'],
       ['Total', a => cant(a.total, a.unidad)],
@@ -1094,8 +1121,7 @@ function formArticulo(id) {
     { nombre: 'descripcion', etiqueta: 'Descripción', valor: a.descripcion, requerido: true, ayuda: 'Ej.: Raticida bloque 20 g, Pulverizador 8 L…' },
     { nombre: 'tipo', etiqueta: 'Tipo', tipo: 'select', valor: a.tipo || 'MERCANCIA',
       opciones: [{ v: 'MERCANCIA', t: '🧴 Mercancía (se gasta)' }, { v: 'HERRAMIENTA', t: '🧰 Herramienta (se queda en el vehículo)' }] },
-    { nombre: 'servicio', etiqueta: 'Servicio', tipo: 'select', valor: a.servicio || '',
-      opciones: [{ v: '', t: '— General —' }, { v: 'DDD', t: 'DDD' }, { v: 'LEGIONELLA', t: 'Legionella' }, { v: 'AMBOS', t: 'DDD y Legionella' }] },
+    { nombre: 'servicio', etiqueta: 'Líneas de servicio (opcional, para filtrar)', tipo: 'checks', valor: a.servicio || '', opciones: opcionesLineas(a.servicio) },
     { nombre: 'marca', etiqueta: 'Marca', valor: a.marca },
     { nombre: 'unidad', etiqueta: 'Unidad en la que se cuenta', tipo: 'select', valor: a.unidad || 'ud',
       opciones: UNIDADES.map(u => ({ v: u, t: u })), ayuda: 'Lo que se gasta: caja, ud, pack, L o kg.' },
@@ -1154,30 +1180,31 @@ async function pintarMovimientos(c, mes) {
 }
 
 async function pintarDotacion(c) {
-  const d = await api('listarDotacion');
-  const bloque = (servicio, titulo) => `
-    <div class="tarjeta">
-      <div class="titulo-seccion"><h3>${titulo}</h3>
-        ${esAdmin() ? `<button class="btn peq" onclick="editarDotacion('${servicio}')">Editar lista</button>` : ''}</div>
-      ${tabla(d[servicio], [
+  const [d] = await Promise.all([api('listarDotacion'), cargarLineas()]);
+  const bloque = l => `
+    <div class="tarjeta ${l.activo === 'NO' ? 'apagado' : ''}">
+      <div class="titulo-seccion"><h3>${esc(l.nombre)}${l.activo === 'NO' ? ' <small class="gris">(desactivada)</small>' : ''}</h3>
+        ${esAdmin() ? `<button class="btn peq" onclick="editarDotacion('${esc(l.id)}')">Editar lista</button>` : ''}</div>
+      ${tabla(d[l.id] || [], [
         ['', x => tipoIcono(x.tipo)],
         ['Artículo', x => esc(nombreArticulo(x))],
         ['Debe llevar', x => `<b>${cant(x.cantidad, x.unidad)}</b>`]
       ], 'Aún no hay nada en esta lista.')}
     </div>`;
+  const lineas = estado.lineas.filter(l => l.activo !== 'NO' || (d[l.id] || []).length);
   c.innerHTML = `
-    <p class="gris">Lo que debe llevar siempre cada vehículo según su servicio. Los vehículos de <b>DDD y Legionella</b> llevan las dos listas
-      (si un artículo está en las dos, cuenta la cantidad mayor).</p>
-    <div class="rejilla">${bloque('DDD', '🐀 DDD')}${bloque('LEGIONELLA', '💧 Legionella')}</div>`;
+    <p class="gris">Lo que debe llevar siempre cada vehículo según sus líneas de servicio. Un vehículo con varias líneas lleva todas sus listas
+      (si un artículo está en varias, cuenta la cantidad mayor).${esAdmin() ? ' Para añadir una línea nueva: <a href="#admin/lineas">⚙️ Admin → Líneas de servicio</a>.' : ''}</p>
+    ${lineas.length ? `<div class="rejilla">${lineas.map(bloque).join('')}</div>` : '<p class="vacio">No hay líneas de servicio.</p>'}`;
 }
 
 async function editarDotacion(servicio) {
   const [d, articulos] = await Promise.all([api('listarDotacion'), cargarArticulos()]);
   formularioLineas({
-    titulo: 'Dotación ' + (SERVICIOS[servicio] || servicio),
-    ayuda: 'Indica lo que debe llevar como mínimo un vehículo de este servicio.',
+    titulo: 'Dotación · ' + nombreLinea(servicio),
+    ayuda: 'Indica lo que debe llevar como mínimo un vehículo de esta línea.',
     articulos: articulos.filter(a => a.activo !== 'NO'),
-    inicial: d[servicio].map(x => ({ articuloId: x.articuloId, cantidad: x.cantidad })),
+    inicial: (d[servicio] || []).map(x => ({ articuloId: x.articuloId, cantidad: x.cantidad })),
     boton: 'Guardar lista',
     alGuardar: async lineas => {
       await api('guardarDotacion', { servicio, lineas });
@@ -1468,7 +1495,7 @@ function dialogoRecepcion(lineaOficinaId) {
       { nombre: 'tipo', etiqueta: 'Tipo', tipo: 'select', valor: 'MERCANCIA', opciones: [{ v: 'MERCANCIA', t: '🧴 Mercancía' }, { v: 'HERRAMIENTA', t: '🧰 Herramienta' }] },
       { nombre: 'unidad', etiqueta: 'Unidad', tipo: 'select', valor: linea ? linea.unidad : 'ud', opciones: UNIDADES.map(u => ({ v: u, t: u })) },
       { nombre: 'marca', etiqueta: 'Marca' },
-      { nombre: 'servicio', etiqueta: 'Servicio', tipo: 'select', valor: '', opciones: [{ v: '', t: '— General —' }, { v: 'DDD', t: 'DDD' }, { v: 'LEGIONELLA', t: 'Legionella' }, { v: 'AMBOS', t: 'DDD y Legionella' }] }
+      { nombre: 'servicio', etiqueta: 'Líneas de servicio (opcional)', tipo: 'checks', valor: '', opciones: opcionesLineas('') }
     ] : []),
     { nombre: 'notas', etiqueta: 'Notas (roto, distinto a lo pedido…)', tipo: 'textarea' }
   ];
@@ -1557,7 +1584,6 @@ function mostrarClaveTemporal(usuario, clave, conCorreo) {
 const OPC = {
   siNo: [{ v: 'SI', t: 'Sí' }, { v: 'NO', t: 'No' }],
   tipo: [{ v: 'MERCANCIA', t: '🧴 Mercancía' }, { v: 'HERRAMIENTA', t: '🧰 Herramienta' }],
-  servicio: [{ v: '', t: '— General / sin asignar —' }, { v: 'DDD', t: 'DDD' }, { v: 'LEGIONELLA', t: 'Legionella' }, { v: 'AMBOS', t: 'DDD y Legionella' }],
   unidad: UNIDADES.map(u => ({ v: u, t: u })),
   rol: Object.keys(ROLES).map(r => ({ v: r, t: ROLES[r] })),
   estadoVehiculo: [{ v: 'ACTIVO', t: 'Activo' }, { v: 'TALLER', t: 'En taller' }, { v: 'BAJA', t: 'De baja' }],
@@ -1574,7 +1600,7 @@ const ADMIN = {
       ['', a => tipoIcono(a.tipo)],
       ['Artículo', a => `<b>${esc(a.descripcion)}</b> ${esc(a.marca)}` + (a.codigo ? `<br><small class="gris">${esc(a.codigo)}</small>` : '')],
       ['Unidad / formato', a => esc(a.unidad) + (a.formato ? `<br><small class="gris">${esc(a.formato)} de ${fmt(a.factor)} ${esc(a.unidad)}</small>` : '')],
-      ['Servicio', a => esc(SERVICIOS[a.servicio] || '')],
+      ['Líneas', a => esc(nombresLineas(a.servicio))],
       ['Almacén', a => cant(a.stock, a.unidad)],
       ['Mín.', a => fmt(a.stockMinimo)],
       ['Activo', a => a.activo === 'NO' ? etiqueta('No', 'gris') : 'Sí']
@@ -1583,7 +1609,7 @@ const ADMIN = {
       { nombre: 'descripcion', etiqueta: 'Descripción', valor: a.descripcion, requerido: true },
       { nombre: 'codigo', etiqueta: 'Código / referencia', valor: a.codigo },
       { nombre: 'tipo', etiqueta: 'Tipo', tipo: 'select', valor: a.tipo || 'MERCANCIA', opciones: OPC.tipo },
-      { nombre: 'servicio', etiqueta: 'Servicio', tipo: 'select', valor: a.servicio, opciones: OPC.servicio },
+      { nombre: 'servicio', etiqueta: 'Líneas de servicio', tipo: 'checks', valor: a.servicio, opciones: opcionesLineas(a.servicio) },
       { nombre: 'marca', etiqueta: 'Marca', valor: a.marca },
       { nombre: 'categoria', etiqueta: 'Categoría', valor: a.categoria },
       { nombre: 'unidad', etiqueta: 'Unidad', tipo: 'select', valor: a.unidad || 'ud', opciones: conValor(OPC.unidad, a.unidad) },
@@ -1601,7 +1627,7 @@ const ADMIN = {
     columnas: [
       ['Matrícula', x => `<span class="matricula">${esc(x.matricula)}</span>`],
       ['Vehículo', x => `${esc(x.marca)} ${esc(x.modelo)}`],
-      ['Servicio', x => esc(SERVICIOS[x.servicio] || '—')],
+      ['Líneas', x => esc(nombresLineas(x.servicio) || '—')],
       ['Conductor', x => esc(x.nombreConductor || '—')],
       ['Km', x => fmt(x.kmActuales)],
       ['Estado', x => esc(x.estado)]
@@ -1610,7 +1636,7 @@ const ADMIN = {
       { nombre: 'matricula', etiqueta: 'Matrícula', valor: x.matricula, requerido: true },
       { nombre: 'marca', etiqueta: 'Marca', valor: x.marca },
       { nombre: 'modelo', etiqueta: 'Modelo', valor: x.modelo },
-      { nombre: 'servicio', etiqueta: 'Servicio', tipo: 'select', valor: x.servicio, opciones: OPC.servicio },
+      { nombre: 'servicio', etiqueta: 'Líneas de servicio', tipo: 'checks', valor: x.servicio, opciones: opcionesLineas(x.servicio) },
       { nombre: 'conductor', etiqueta: 'Conductor habitual', tipo: 'select', valor: x.conductor, opciones: opcionesUsuarios() },
       { nombre: 'kmActuales', etiqueta: 'Km actuales', tipo: 'number', valor: x.kmActuales, ayuda: 'Puedes poner menos km para corregir un error.' },
       { nombre: 'empresaRenting', etiqueta: 'Empresa de renting', valor: x.empresaRenting },
@@ -1743,7 +1769,7 @@ const ADMIN = {
     ]
   }
 };
-const PESTANAS_ADMIN = [['stock', '🚐 Stock de vehículos'], ['articulos', '📦 Artículos'], ['dotacion', '🧾 Dotación'], ['vehiculos', '🚙 Vehículos'], ['usuarios', '👥 Usuarios'],
+const PESTANAS_ADMIN = [['stock', '🚐 Stock de vehículos'], ['lineas', '🏷️ Líneas de servicio'], ['articulos', '📦 Artículos'], ['dotacion', '🧾 Dotación'], ['vehiculos', '🚙 Vehículos'], ['usuarios', '👥 Usuarios'],
   ['pedidos', '🛒 Pedidos'], ['oficinas', '🏢 Oficinas'], ['lineasOficina', '📋 Líneas oficinas'], ['recepciones', '📬 Recepciones'],
   ['movimientos', '🔄 Movimientos'], ['revisiones', '🔧 Revisiones'], ['ajustes', '🛠️ Ajustes'], ['registro', '📜 Registro']];
 
@@ -1759,6 +1785,7 @@ async function vistaAdmin(v, pestana) {
   if (p === 'stock') return adminStock(c);
   if (p === 'ajustes') return adminAjustesVista(c);
   if (p === 'dotacion') return pintarDotacion(c);
+  if (p === 'lineas') return adminLineas(c);
   const conf = ADMIN[p];
   const [filas] = await Promise.all([api('adminListar', { tabla: conf.tabla }), p === 'pedidos' ? cargarVehiculos() : null]);
   estado.admin = { conf, filas };
@@ -1868,6 +1895,48 @@ function adminEditarStock(id) {
 async function adminQuitarStock(id) {
   if (!confirm('¿Quitar este artículo del vehículo? (no vuelve al almacén; si lo devuelve, usa "Devuelvo")')) return;
   try { await api('adminBorrar', { tabla: 'StockVehiculo', id }); toast('Quitado'); refrescar(); }
+  catch (e) { toast(e.message, 'error'); }
+}
+
+// --- Líneas de servicio (DDD, Legionella, Calidad alimentaria, Endoterapia...) ---
+async function adminLineas(c) {
+  const lineas = await cargarLineas(true);
+  c.innerHTML = `
+    <div class="filtros"><button class="btn" id="nueva-linea">+ Nueva línea de servicio</button></div>
+    <div class="tarjeta">
+      <p class="gris">Las líneas sirven para la <b>dotación</b> de los vehículos (lo que deben llevar) y para filtrar artículos.
+        Un vehículo puede tener varias. Si dejas de usar una, <b>desactívala</b>: no se pierde nada.</p>
+      ${tabla(lineas, [
+        ['Línea', l => `<b>${esc(l.nombre)}</b>`],
+        ['Vehículos', l => l.vehiculos],
+        ['Artículos', l => l.articulos],
+        ['En dotación', l => l.dotacion + ' artículo(s)'],
+        ['Activa', l => l.activo === 'NO' ? etiqueta('No', 'gris') : etiqueta('Sí', 'ok')],
+        ['', l => `<div class="botonera">
+          <button class="btn sec peq" onclick="formLinea('${esc(l.id)}')">✏️ Editar</button>
+          <a class="btn sec peq" href="#admin/dotacion">🧾 Dotación</a>
+          ${!l.vehiculos && !l.articulos && !l.dotacion ? `<button class="btn sec peq peligro-texto" onclick="borrarLinea('${esc(l.id)}')">🗑️</button>` : ''}</div>`]
+      ], 'No hay líneas. Crea la primera.')}
+    </div>`;
+  $('#nueva-linea', c).onclick = () => formLinea();
+}
+
+function formLinea(id) {
+  const l = id ? estado.lineas.find(x => x.id === id) : {};
+  formulario(id ? 'Editar línea de servicio' : 'Nueva línea de servicio', [
+    { nombre: 'nombre', etiqueta: 'Nombre', valor: l.nombre, requerido: true, ayuda: 'Ej.: Calidad alimentaria, Endoterapia…' },
+    ...(id ? [{ nombre: 'activo', etiqueta: 'Activa', tipo: 'select', valor: l.activo || 'SI', opciones: OPC.siNo }] : [])
+  ], async d => {
+    await api('adminGuardarLinea', { id, nombre: d.nombre, activo: d.activo });
+    await cargarLineas(true);
+    toast(id ? 'Línea guardada ✔' : 'Línea creada ✔ Ahora puedes rellenar su dotación y asignarla a vehículos.');
+    refrescar();
+  });
+}
+
+async function borrarLinea(id) {
+  if (!confirm('¿Borrar esta línea de servicio?')) return;
+  try { await api('adminBorrarLinea', { id }); await cargarLineas(true); toast('Línea borrada'); refrescar(); }
   catch (e) { toast(e.message, 'error'); }
 }
 
