@@ -24,7 +24,7 @@ const Sesion = {
 // En cuanto se guarda cualquier cambio, la caché se vacía para no enseñar datos viejos.
 const LECTURAS = ['yo', 'inicio', 'listarAvisos', 'listarNombresUsuarios', 'listarVehiculos', 'historialVehiculo',
   'listarArticulos', 'listarMovimientos', 'listarDotacion', 'listarPedidos', 'resumenPedidoOficina',
-  'resumenRecepcion', 'listarUsuarios'];
+  'resumenRecepcion', 'listarUsuarios', 'listarLineas', 'adminListar', 'adminAjustes'];
 const VIGENCIA_CACHE = 60 * 1000;
 const cacheDatos = new Map();
 const claveCache = (accion, datos) => accion + ':' + JSON.stringify(datos || {});
