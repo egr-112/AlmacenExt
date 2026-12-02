@@ -268,3 +268,9 @@ a.tarjeta.mi-vehiculo .foto-coche { margin: 0; }
   body { background: #fff; }
   .tarjeta { box-shadow: none; border: 1px solid #ccc; }
 }
+
+/* Panel de administración */
+.pestanas-scroll { overflow-x: auto; white-space: nowrap; }
+.pestanas-scroll a { flex: 0 0 auto; }
+.peligro-texto { color: var(--mal) !important; }
+.registro-json { display: block; max-width: 260px; word-break: break-word; color: var(--gris); }
