@@ -274,3 +274,8 @@ a.tarjeta.mi-vehiculo .foto-coche { margin: 0; }
 .pestanas-scroll a { flex: 0 0 auto; }
 .peligro-texto { color: var(--mal) !important; }
 .registro-json { display: block; max-width: 260px; word-break: break-word; color: var(--gris); }
+
+/* Casillas de varias opciones (líneas de servicio) */
+fieldset.checks { border: 1px solid var(--borde); border-radius: 8px; padding: 8px 12px 10px; margin: 0 0 12px; }
+fieldset.checks legend { font-weight: 600; font-size: .9rem; padding: 0 4px; }
+fieldset.checks label.check { margin: 6px 0; }
