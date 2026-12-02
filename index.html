@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Almacén ATHISA</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📦</text></svg>">
+  <link rel="stylesheet" href="css/estilos.css">
+</head>
+<body>
+  <!-- Aquí dibuja la aplicación todo su contenido (lo hace js/app.js) -->
+  <div id="app"></div>
+
+  <!-- Ventana emergente para formularios -->
+  <div id="modal" class="modal oculto" onclick="if (event.target === this) cerrarModal()">
+    <div class="modal-caja">
+      <div class="modal-cabecera">
+        <h3 id="modal-titulo"></h3>
+        <button class="cerrar" onclick="cerrarModal()" aria-label="Cerrar">✕</button>
+      </div>
+      <div id="modal-cuerpo"></div>
+    </div>
+  </div>
+
+  <!-- Mensajes cortos (abajo de la pantalla) -->
+  <div id="toast" class="toast oculto"></div>
+
+  <!-- El orden importa: primero la configuración, luego la conexión, luego la aplicación -->
+  <script src="js/config.js"></script>
+  <script src="js/api.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
