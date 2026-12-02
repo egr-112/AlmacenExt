@@ -5,6 +5,6 @@
 //  Termina en /exec
 // ============================================================
 const CONFIG = {
-  API_URL: 'https://script.google.com/macros/s/AKfycbxfFvNVwNSuy32roJO9GVKWXyNMVi01mpWXGLROjCtZxHaMI1xp3MVn85WHFuUf8VcWaQ/exec',
+  API_URL: 'https://script.google.com/macros/s/AKfycbzcvUotfxdR1ScMYvH2dJJXFm_4hGgLi8wFG50ECDdEvM3A0IFrwrg-qXwaoMRthiCgtA/exec',
   NOMBRE: 'Almacén ATHISA'
 };
