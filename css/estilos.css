@@ -279,3 +279,87 @@ a.tarjeta.mi-vehiculo .foto-coche { margin: 0; }
 fieldset.checks { border: 1px solid var(--borde); border-radius: 8px; padding: 8px 12px 10px; margin: 0 0 12px; }
 fieldset.checks legend { font-weight: 600; font-size: .9rem; padding: 0 4px; }
 fieldset.checks label.check { margin: 6px 0; }
+
+/* ============================================================
+   v2.1 · Diseño móvil y ficha del vehículo más recogida
+   ============================================================ */
+/* Foto con ALTURA FIJA: así no se descuadra en ningún móvil (aunque no soporte aspect-ratio) */
+.foto-coche { aspect-ratio: auto; height: 170px; }
+.foto-coche img { object-position: center; }
+a.tarjeta.mi-vehiculo .foto-coche { height: 140px; }
+
+/* Cabecera de la ficha: foto + matrícula + km */
+.volver { margin: 0 0 8px; }
+.tarjeta.cabecera-vehiculo { position: relative; padding: 0; overflow: hidden; }
+.foto-coche.ficha { height: 260px; margin: 0; border-radius: 0; }
+.cabecera-vehiculo .boton-foto { position: absolute; top: 10px; right: 10px; bottom: auto; }
+.cv-datos { padding: 12px 16px 14px; }
+.cv-modelo { font-weight: 600; margin-top: 6px; }
+.cv-km { margin-top: 2px; }
+
+/* Botones de acción en cuadrícula */
+.acciones-rejilla { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 14px; }
+.acciones-rejilla .btn { padding: 11px 8px; font-size: .92rem; }
+
+/* Desplegables (mercancía, herramientas, movimientos...) */
+details.desplegable { padding: 0; }
+details.desplegable > summary {
+  list-style: none; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 14px 16px; font-weight: 700; user-select: none;
+}
+details.desplegable > summary::-webkit-details-marker { display: none; }
+details.desplegable > summary::after { content: '▾'; color: var(--gris); transition: transform .2s; margin-left: 4px; }
+details.desplegable[open] > summary::after { transform: rotate(180deg); }
+details.desplegable[open] > summary { border-bottom: 1px solid var(--borde); }
+.desp-titulo { flex: 1; }
+.desp-titulo small { font-weight: 400; }
+.desp-cuerpo { padding: 4px 16px 12px; }
+
+/* Lista compacta: una línea por elemento */
+.lista-compacta { list-style: none; margin: 0; padding: 0; }
+.lista-compacta li {
+  display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; align-items: center;
+  padding: 9px 0; border-bottom: 1px solid var(--borde);
+}
+.lista-compacta li:last-child { border-bottom: 0; }
+.lc-izq { min-width: 0; overflow-wrap: anywhere; }
+.lc-izq small { display: block; color: var(--gris); font-size: .8rem; margin-top: 2px; }
+.lc-der { text-align: right; white-space: nowrap; font-size: .92rem; }
+.lc-acciones { grid-column: 1 / -1; display: flex; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
+
+/* ---------- Ajustes generales para móvil ---------- */
+@media (max-width: 700px) {
+  body { font-size: 14.5px; }
+  h2 { font-size: 1.2rem; }
+  h3 { font-size: 1rem; }
+  main { padding: 10px 10px 90px; margin-bottom: 0; }
+  .tarjeta { padding: 12px; margin-bottom: 12px; }
+  .rejilla { gap: 12px; }
+  .titulo-seccion h2 { font-size: 1.15rem; }
+  .banner { padding: 8px 10px; font-size: .9rem; }
+
+  /* Botones grandes de inicio: cuadrícula 2 x 2 en vez de uno debajo de otro */
+  .botones-rapidos { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .btn.grande { min-width: 0; padding: 12px 8px; font-size: .9rem; }
+  .botones-rapidos .btn { width: 100%; }
+
+  /* Fotos más bajas */
+  .foto-coche { height: 150px; }
+  a.tarjeta.mi-vehiculo .foto-coche { height: 130px; }
+  .foto-coche.ficha { height: 190px; }
+
+  .acciones-rejilla { grid-template-columns: 1fr 1fr; }
+  .matricula { font-size: .95rem; }
+  .km { font-size: 1.25rem; }
+
+  /* Las tablas que siguen como fichas: más compactas */
+  tr { padding: 2px 8px; margin-bottom: 6px; }
+  td { padding: 3px 0; font-size: .9rem; }
+  .cifras { grid-template-columns: 1fr 1fr; }
+  .cifra b { font-size: 1.4rem; }
+
+  /* Ventanas emergentes a pantalla casi completa */
+  .modal { padding: 10px 6px; }
+  .modal-caja { padding: 14px; }
+  .l-fila .l-uni { max-width: 120px; }
+}
